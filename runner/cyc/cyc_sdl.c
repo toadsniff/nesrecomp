@@ -664,10 +664,29 @@ static void apply_settings(void)
         }
     }
     if (!s_win) return;
-    Uint32 fs = s_set.fullscreen == 1 ? SDL_WINDOW_FULLSCREEN_DESKTOP : s_set.fullscreen == 2 ? SDL_WINDOW_FULLSCREEN : 0;
-    bool fs_changed = (SDL_GetWindowFlags(s_win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != fs;
-    if (fs_changed)
-        SDL_SetWindowFullscreen(s_win, fs);
+    /* HARIKIRI_BORDERLESS_TRANSITION_V2: preserve windowed position; check SDL result. */
+    static SDL_Point harikiri_window_pos = {0, 0};
+    static bool harikiri_window_pos_valid = false;
+    Uint32 fs = s_set.fullscreen == 1 ? SDL_WINDOW_FULLSCREEN_DESKTOP :
+                s_set.fullscreen == 2 ? SDL_WINDOW_FULLSCREEN : 0;
+    Uint32 prior_fs = SDL_GetWindowFlags(s_win) &
+                      (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP);
+    bool fs_changed = prior_fs != fs;
+    if (fs_changed) {
+        if (!prior_fs && fs) {
+            SDL_GetWindowPosition(s_win, &harikiri_window_pos.x, &harikiri_window_pos.y);
+            harikiri_window_pos_valid = true;
+        }
+        if (SDL_SetWindowFullscreen(s_win, fs) != 0) {
+            fprintf(stderr, "SDL fullscreen transition failed: %s\n", SDL_GetError());
+            s_set.fullscreen = prior_fs == SDL_WINDOW_FULLSCREEN_DESKTOP ? 1 :
+                               prior_fs == SDL_WINDOW_FULLSCREEN ? 2 : 0;
+            fs = prior_fs;
+            fs_changed = false;
+        } else if (!fs && harikiri_window_pos_valid) {
+            SDL_SetWindowPosition(s_win, harikiri_window_pos.x, harikiri_window_pos.y);
+        }
+    }
     if (!fs) {
         /* Resize only when the wanted size changes (window scale, picture
          * size) or the window leaves fullscreen. Every menu change applies
@@ -1995,7 +2014,12 @@ int cyc_sdl_main(const char *title_in, int scale)
     window_size(0, &win_w, &win_h);             /* centred windows open on the first display */
     s_window_w = win_w;
     s_window_h = win_h;
-    s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
+    /* HARIKIRI_FIVE_GAME_TITLES_V1: verified launcher title for this private installation.
+ * Falls back to the existing native title for all other runtime clients. */
+    const char *harikiri_display_title = getenv("HARIKIRI_GAME_TITLE");
+    if (!harikiri_display_title || !*harikiri_display_title)
+        harikiri_display_title = title;
+    s_win = SDL_CreateWindow(harikiri_display_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (s_hidden ? SDL_WINDOW_HIDDEN : 0));
     s_ren = NULL;
     if (!create_renderer() || !ensure_texture(w, h)) {
@@ -2029,7 +2053,7 @@ int cyc_sdl_main(const char *title_in, int scale)
         cyc_video_window_resized(ow, oh);
     }
 #ifdef CYC_WITH_RECOMP_UI
-    CycUiHost host = { &s_set, s_extras, s_fds, apply_settings, save_settings, request_quit, frames_done, now_ms, title,
+    CycUiHost host = { &s_set, s_extras, s_fds, apply_settings, save_settings, request_quit, frames_done, now_ms, harikiri_display_title,
                        save_state_slot, load_state_slot, cyc_session_mods_provider(), s_image, state_mods_changed };
     char state_path[1200]; state_slot(state_path, sizeof(state_path));
     host.state_path = state_path;
@@ -2113,7 +2137,7 @@ int cyc_sdl_main(const char *title_in, int scale)
     bool prev[CYC_SC_COUNT] = { false };
     bool hold_input = false;     /* after the menu closes: until every key is up */
     bool was_open = false;
-    SDL_SetWindowTitle(s_win, title);
+    SDL_SetWindowTitle(s_win, harikiri_display_title);
 
     while (s_running) {
 #ifdef CYC_WITH_RECOMP_UI
@@ -2465,7 +2489,7 @@ int cyc_sdl_main(const char *title_in, int scale)
             uint64_t cycles = cyc_cycle_count() - cycles_mark;
             double native_pct = cycles ? 100.0 * (double)(cyc_run_native_cycles - native_mark) / (double)cycles : 0.0;
             char t[256];
-            snprintf(t, sizeof(t), "%s - %.1f%% of CPU cycles recompiled%s - %.0f fps", title, native_pct,
+            snprintf(t, sizeof(t), "%s - %.1f%% of CPU cycles recompiled%s - %.0f fps", harikiri_display_title, native_pct,
                      cyc_run_native ? "" : " [interpreter only, F2]", frames / secs);
             SDL_SetWindowTitle(s_win, t);
             fps_mark = tnow;
