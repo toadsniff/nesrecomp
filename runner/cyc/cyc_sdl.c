@@ -677,8 +677,24 @@ static void apply_settings(void)
             SDL_GetWindowPosition(s_win, &harikiri_window_pos.x, &harikiri_window_pos.y);
             harikiri_window_pos_valid = true;
         }
-        if (SDL_SetWindowFullscreen(s_win, fs) != 0) {
-            fprintf(stderr, "SDL fullscreen transition failed: %s\n", SDL_GetError());
+        /* HARIKIRI_NATIVE_EXCLUSIVE_V1: select the current desktop mode only
+         * when ENTERING exclusive fullscreen, not on every settings update.
+         * Leave borderless and windowed transitions unchanged. */
+        bool native_mode_ready = true;
+        if (fs == SDL_WINDOW_FULLSCREEN) {
+            int display = SDL_GetWindowDisplayIndex(s_win);
+            SDL_DisplayMode desktop_mode;
+            if (display < 0 || SDL_GetDesktopDisplayMode(display, &desktop_mode) != 0) {
+                fprintf(stderr, "SDL desktop display mode query failed: %s\n", SDL_GetError());
+                native_mode_ready = false;
+            } else if (SDL_SetWindowDisplayMode(s_win, &desktop_mode) != 0) {
+                fprintf(stderr, "SDL native fullscreen mode selection failed: %s\n", SDL_GetError());
+                native_mode_ready = false;
+            }
+        }
+        if (!native_mode_ready || SDL_SetWindowFullscreen(s_win, fs) != 0) {
+            if (native_mode_ready)
+                fprintf(stderr, "SDL fullscreen transition failed: %s\n", SDL_GetError());
             s_set.fullscreen = prior_fs == SDL_WINDOW_FULLSCREEN_DESKTOP ? 1 :
                                prior_fs == SDL_WINDOW_FULLSCREEN ? 2 : 0;
             fs = prior_fs;
